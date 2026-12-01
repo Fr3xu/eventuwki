@@ -1,0 +1,25 @@
+# Sakiewka dropu: MATERIAL:min:max:waga
+sakiewka:
+  loot:
+    - "DIAMOND:1:4:25"
+    - "GOLDEN_APPLE:1:3:25"
+    - "ENCHANTED_GOLDEN_APPLE:1:1:3"
+    - "NETHERITE_SCRAP:1:2:8"
+    - "EXPERIENCE_BOTTLE:8:24:25"
+    - "ENDER_PEARL:2:8:20"
+    - "OBSIDIAN:8:24:20"
+    - "TOTEM_OF_UNDYING:1:1:4"
+
+excalibur:
+  base-sharpness: 5
+  max-sharpness: 30
+
+fontanna:
+  radius: 6
+  duration-seconds: 15
+
+cooldowns:
+  smoczy-miecz: 8
+  rog-jednorozca: 60
+  rozdzka-iluzjonisty: 12
+  wedka-surferka: 2
