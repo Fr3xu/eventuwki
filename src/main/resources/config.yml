@@ -1,25 +1,35 @@
-# Sakiewka dropu: MATERIAL:min:max:waga
-sakiewka:
-  loot:
-    - "DIAMOND:1:4:25"
-    - "GOLDEN_APPLE:1:3:25"
-    - "ENCHANTED_GOLDEN_APPLE:1:1:3"
-    - "NETHERITE_SCRAP:1:2:8"
-    - "EXPERIENCE_BOTTLE:8:24:25"
-    - "ENDER_PEARL:2:8:20"
-    - "OBSIDIAN:8:24:20"
-    - "TOTEM_OF_UNDYING:1:1:4"
+# Cooldowny i "hity" kazdej eventowki zmieniasz w panelu (/eventowka) - zapisuja sie w items.yml.
+# Tutaj sa ustawienia ogolne mechanik.
 
 excalibur:
-  base-sharpness: 5
-  max-sharpness: 30
+  start-sharpness: 6
+  max-sharpness: 7
 
 fontanna:
   radius: 6
-  duration-seconds: 15
 
-cooldowns:
-  smoczy-miecz: 8
-  rog-jednorozca: 60
-  rozdzka-iluzjonisty: 12
-  wedka-surferka: 2
+unicorn:
+  destroy-blocks: true        # false = jednorozec tylko ogluszy, nie niszczy blokow
+
+hydro-klatka:
+  radius: 8
+
+latarnia:
+  radius: 30
+
+widmo:
+  duration: 150               # sekundy obnizonego limitu serc
+  radius: 20
+
+balonik:
+  speed-blocks-per-second: 3.0
+
+marchewka:
+  scale: 2.0
+  crit-multiplier: 1.5
+
+elytra:
+  charge-per-second: 15.0     # % ladowania na sekunde lotu
+
+turbo-trap:
+  seconds: 15

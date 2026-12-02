@@ -1,14 +1,14 @@
 name: AnarchiaEventowki
-version: 1.0.0
+version: 3.0.0
 main: pl.eventowki.AnarchiaEventowki
 api-version: '1.21'
-description: Eventowki w stylu anarchia.gg
+description: Eventowki w stylu anarchia.gg (57 przedmiotow, panel, cooldowny)
 commands:
   eventowka:
-    description: Zarzadzanie eventowkami
-    usage: /eventowka <give|list|reload>
-    aliases: [ev, eventowki]
+    description: Panel eventowek i zarzadzanie nimi
+    usage: /eventowka [panel|give|set|list|reload]
+    aliases: [ev, eventowki, eve, evpanel]
 permissions:
   eventowki.admin:
-    description: Dostep do /eventowka
+    description: Dostep do /eventowka i panelu
     default: op
