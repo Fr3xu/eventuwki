@@ -162,7 +162,7 @@ public class Mechanics implements Listener {
                     if (p.isGliding() && pl.idOf(inv.getChestplate()) == Ev.WZMOCNIONA_ELYTRA) {
                         double c = Math.min(100.0, elytraCharge.getOrDefault(id, 0.0) + perSecond * 0.5);
                         elytraCharge.put(id, c);
-                        p.sendActionBar(Component.text("Elytra: " + (int) c + "%",
+                        p.sendActionBar(Component.text("Wzmocniona elytra " + (int) c + "%",
                                 c >= 100.0 ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
                     }
                 }

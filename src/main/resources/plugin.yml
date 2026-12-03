@@ -1,5 +1,5 @@
 name: AnarchiaEventowki
-version: 3.1.0
+version: 3.2.0
 main: pl.eventowki.AnarchiaEventowki
 api-version: '1.21'
 description: Eventowki w stylu anarchia.gg (28 przedmiotow, panel, cooldowny)

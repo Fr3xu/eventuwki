@@ -29,6 +29,7 @@ import org.bukkit.entity.EnderPearl;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Guardian;
 import org.bukkit.entity.Item;
+import org.bukkit.entity.LargeFireball;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
@@ -278,7 +279,7 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
             int start = i + 7;
             int end = json.indexOf("\"", start);
             String url = json.substring(start, end);
-            PlayerProfile profile = Bukkit.createPlayerProfile(UUID.randomUUID(), "eve");
+            PlayerProfile profile = Bukkit.createPlayerProfile(UUID.nameUUIDFromBytes(base64.getBytes(StandardCharsets.UTF_8)), "eve");
             PlayerTextures textures = profile.getTextures();
             textures.setSkin(new URL(url));
             profile.setTextures(textures);
@@ -326,6 +327,9 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         }
         if (ev == Ev.ROZGA) {
             meta.addEnchant(Enchantment.KNOCKBACK, 4, true);
+        }
+        if (ev == Ev.KREW_WAMPIRA) {
+            meta.setMaxStackSize(8);
         }
         meta.setUnbreakable(ev.unbreakable());
         if (ev != Ev.EXCALIBUR) {
@@ -430,8 +434,6 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
                     List<ItemStack> contents = new ArrayList<>(Arrays.asList(ti.getStorageContents()));
                     Collections.shuffle(contents);
                     ti.setStorageContents(contents.toArray(new ItemStack[0]));
-                    title(att, "&e&lKostka rubika", "&fPrzemieszałeś ekwipunek gracza &6" + tp.getName() + "&f!");
-                    title(tp, "&e&lKostka rubika", "&fGracz &6" + att.getName() + "&f przemieszał ci pasek");
                 }
             }
             default -> {
@@ -518,6 +520,14 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
     public void onInteract(PlayerInteractEvent e) {
         if (e.getHand() != EquipmentSlot.HAND) return;
         Action a = e.getAction();
+        if (a == Action.LEFT_CLICK_BLOCK) {
+            Player lp = e.getPlayer();
+            if (idOf(lp.getInventory().getItemInMainHand()) == Ev.DYNAMIT && e.getClickedBlock() != null) {
+                e.setCancelled(true);
+                dynamite(lp, e.getClickedBlock());
+            }
+            return;
+        }
         if (a != Action.RIGHT_CLICK_AIR && a != Action.RIGHT_CLICK_BLOCK) return;
 
         final Player p = e.getPlayer();
@@ -562,13 +572,13 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
             case WYRZUTNIA_HYDRO_KLATKI -> {
                 e.setCancelled(true);
                 if (onCd(p, ev)) return;
-                p.launchProjectile(Snowball.class, p.getLocation().getDirection().multiply(1.5));
+                launchFire(p);
                 p.getWorld().playSound(p.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 1f, 0.8f);
             }
             case BOMBARDA_MAXIMA -> {
                 e.setCancelled(true);
                 if (onCd(p, ev)) return;
-                p.launchProjectile(Snowball.class, p.getLocation().getDirection().multiply(1.5));
+                launchFire(p);
             }
             case HYDRO_TROJZAB -> {
                 if (!p.isSneaking()) return;
@@ -581,19 +591,12 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
             }
             case DYNAMIT -> {
                 e.setCancelled(true);
-                if (onCd(p, ev)) return;
-                Block target = e.getClickedBlock() != null ? e.getClickedBlock() : p.getTargetBlockExact(6);
-                if (target == null) {
-                    p.sendActionBar(Component.text("Spójrz na blok, który ma wybuchnąć.", NamedTextColor.RED));
-                    return;
-                }
-                destroyBedrock(target.getLocation().add(0.5, 0.5, 0.5), (int) Math.round(valOf(ev)));
+                dynamite(p, e.getClickedBlock() != null ? e.getClickedBlock() : p.getTargetBlockExact(6));
             }
             case KREW_WAMPIRA -> {
                 e.setCancelled(true);
                 if (onCd(p, ev)) return;
                 p.setHealth(p.getMaxHealth());
-                title(p, "&c&lKrew wampira", "&fZostałeś &auleczony&f!");
                 consumeOne(p);
             }
             case WATA_CUKROWA -> {
@@ -665,22 +668,34 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         }
     }
 
-    /** Dynamit: niszczy bedrock w promieniu (z wyjatkiem najnizszej warstwy swiata). */
-    private void destroyBedrock(Location c, int r) {
-        World w = c.getWorld();
-        for (int dx = -r; dx <= r; dx++) {
-            for (int dy = -r; dy <= r; dy++) {
-                for (int dz = -r; dz <= r; dz++) {
-                    if (dx * dx + dy * dy + dz * dz > r * r) continue;
-                    Block b = w.getBlockAt(c.getBlockX() + dx, c.getBlockY() + dy, c.getBlockZ() + dz);
-                    if (b.getType() == Material.BEDROCK && b.getY() > w.getMinHeight()) {
-                        b.setType(Material.AIR);
-                    }
-                }
-            }
+
+    /** Dynamit: niszczy dokladnie jeden blok bedrocka (poza najnizsza warstwa swiata). */
+    private void dynamite(Player p, Block target) {
+        if (target == null) {
+            p.sendActionBar(Component.text("Kliknij dynamitem w bedrock.", NamedTextColor.RED));
+            return;
         }
+        World w = target.getWorld();
+        if (target.getType() != Material.BEDROCK) {
+            p.sendActionBar(Component.text("To nie jest skała macierzysta!", NamedTextColor.RED));
+            return;
+        }
+        if (target.getY() <= w.getMinHeight()) {
+            p.sendActionBar(Component.text("Najniższej warstwy skały macierzystej nie da się zniszczyć!", NamedTextColor.RED));
+            return;
+        }
+        if (onCd(p, Ev.DYNAMIT)) return;
+        Location c = target.getLocation().add(0.5, 0.5, 0.5);
+        target.setType(Material.AIR);
         w.createExplosion(c, 0f, false, false);
-        w.spawnParticle(Particle.CLOUD, c, 30, 1, 1, 1, 0.1);
+        w.spawnParticle(Particle.CLOUD, c, 20, 0.3, 0.3, 0.3, 0.05);
+    }
+
+    /** Ognista kula (bez wlasnego wybuchu) - pocisk Hydro Klatki i Bombardy. */
+    private void launchFire(Player p) {
+        LargeFireball fb = p.launchProjectile(LargeFireball.class);
+        fb.setYield(0f);
+        fb.setIsIncendiary(false);
     }
 
     /** Bombarda maxima: maly wybuch jak creeper, bloki rozsypuja sie jako przedmioty obok krateru. */
@@ -800,10 +815,12 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
                 pr.remove();
             }
             case BOMBARDA_MAXIMA -> {
+                e.setCancelled(true);
                 bombard(loc, (int) Math.round(valOf(ev)), shooter);
                 pr.remove();
             }
             case WYRZUTNIA_HYDRO_KLATKI -> {
+                e.setCancelled(true);
                 mech.hydroCage(loc);
                 pr.remove();
             }
