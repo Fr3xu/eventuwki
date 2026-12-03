@@ -28,6 +28,7 @@ import org.bukkit.entity.Creeper;
 import org.bukkit.entity.EnderPearl;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Guardian;
+import org.bukkit.entity.Item;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
@@ -89,15 +90,12 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
     NamespacedKey keyPardon;
     NamespacedKey keyProj;
     NamespacedKey keyOwner;
-    NamespacedKey keyBag;
 
     final Map<String, Long> cooldowns = new HashMap<>();
     final Map<UUID, Long> invulnUntil = new HashMap<>();
     final Random random = new Random();
     private boolean reflecting = false;
 
-    private File bagFile;
-    private YamlConfiguration bagData;
     private File itemsFile;
     private YamlConfiguration itemsData;
 
@@ -123,26 +121,6 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         ENCH_MAP.put("KNOCKBACK", "knockback");
     }
 
-    private static final List<PotionEffectType> NEGATIVE = Arrays.asList(
-            PotionEffectType.POISON, PotionEffectType.WITHER, PotionEffectType.BLINDNESS,
-            PotionEffectType.NAUSEA, PotionEffectType.SLOWNESS, PotionEffectType.WEAKNESS,
-            PotionEffectType.HUNGER, PotionEffectType.MINING_FATIGUE, PotionEffectType.LEVITATION);
-
-    /** Holder dla inventory plecaka. */
-    static class BackpackHolder implements InventoryHolder {
-        final String id;
-        Inventory inv;
-
-        BackpackHolder(String id) {
-            this.id = id;
-        }
-
-        @Override
-        public Inventory getInventory() {
-            return inv;
-        }
-    }
-
     // ================================================================ start / stop
 
     @Override
@@ -153,10 +131,7 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         keyPardon = new NamespacedKey(this, "pardon");
         keyProj = new NamespacedKey(this, "proj");
         keyOwner = new NamespacedKey(this, "owner");
-        keyBag = new NamespacedKey(this, "bag");
 
-        bagFile = new File(getDataFolder(), "backpacks.yml");
-        bagData = YamlConfiguration.loadConfiguration(bagFile);
         itemsFile = new File(getDataFolder(), "items.yml");
         itemsData = YamlConfiguration.loadConfiguration(itemsFile);
 
@@ -171,29 +146,17 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         getCommand("eventowka").setExecutor(this);
         getCommand("eventowka").setTabCompleter(this);
 
-        // pasywne efekty: korona, tarcza, przedmioty trzymane w rece
+        // pasywne efekty: Korona Anarchii
         new BukkitRunnable() {
             @Override
             public void run() {
                 for (Player p : Bukkit.getOnlinePlayers()) {
-                    PlayerInventory inv = p.getInventory();
-                    if (idOf(inv.getHelmet()) == Ev.KORONA_ANARCHII) {
+                    if (idOf(p.getInventory().getHelmet()) == Ev.KORONA_ANARCHII) {
                         eff(p, PotionEffectType.SPEED, 140, 1);
                         eff(p, PotionEffectType.FIRE_RESISTANCE, 140, 0);
                         eff(p, PotionEffectType.STRENGTH, 140, 1);
                         eff(p, PotionEffectType.RESISTANCE, 140, 2);
                         eff(p, PotionEffectType.LUCK, 140, 0);
-                    }
-                    Ev main = idOf(inv.getItemInMainHand());
-                    Ev off = idOf(inv.getItemInOffHand());
-                    if (main == Ev.PIEKIELNA_TARCZA || off == Ev.PIEKIELNA_TARCZA) {
-                        eff(p, PotionEffectType.FIRE_RESISTANCE, 60, 0);
-                    }
-                    if (main == Ev.KUPA_ANARCHII) {
-                        eff(p, PotionEffectType.STRENGTH, 60, 0);
-                        eff(p, PotionEffectType.RESISTANCE, 60, 0);
-                    } else if (main == Ev.ROZA_KUPIDYNA) {
-                        eff(p, PotionEffectType.REGENERATION, 60, 0);
                     }
                 }
             }
@@ -369,9 +332,6 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
             meta.addItemFlags(ItemFlag.HIDE_ENCHANTS, ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_UNBREAKABLE);
         }
         meta.getPersistentDataContainer().set(keyId, PersistentDataType.STRING, ev.id);
-        if (ev == Ev.PLECAK_DRAKULI) {
-            meta.getPersistentDataContainer().set(keyBag, PersistentDataType.STRING, UUID.randomUUID().toString());
-        }
         if (ev == Ev.SAKIEWKA_DROPU) {
             meta.getPersistentDataContainer().set(mech.keyPouchId, PersistentDataType.STRING, UUID.randomUUID().toString());
         }
@@ -414,9 +374,9 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         }
     }
 
-    /** Daje przedmiot(y); plecak i sakiewka dostaja unikalne id, wiec po 1 sztuce. */
+    /** Daje przedmiot(y); sakiewka dostaje unikalne id, wiec po 1 sztuce. */
     public void giveEv(Player target, Ev ev, int amount) {
-        if (ev == Ev.PLECAK_DRAKULI || ev == Ev.SAKIEWKA_DROPU) {
+        if (ev == Ev.SAKIEWKA_DROPU) {
             for (int i = 0; i < amount; i++) {
                 giveItem(target, create(ev, 1));
             }
@@ -429,74 +389,7 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
 
     @EventHandler(ignoreCancelled = true, priority = EventPriority.HIGH)
     public void onHit(EntityDamageByEntityEvent e) {
-        if (reflecting) return;
-        Entity damager = e.getDamager();
-        Entity attackerEntity = damager;
-        Player shooter = null;
-        Ev projEv = null;
-        if (damager instanceof Projectile pr) {
-            if (pr.getShooter() instanceof Entity sh) attackerEntity = sh;
-            if (pr.getShooter() instanceof Player sp) shooter = sp;
-            String tag = pr.getPersistentDataContainer().get(keyProj, PersistentDataType.STRING);
-            projEv = Ev.byId(tag);
-        }
-
-        // Piekielna tarcza: szansa na odbicie ataku
-        if (e.getEntity() instanceof Player victim) {
-            PlayerInventory vi = victim.getInventory();
-            boolean hasShield = idOf(vi.getItemInMainHand()) == Ev.PIEKIELNA_TARCZA
-                    || idOf(vi.getItemInOffHand()) == Ev.PIEKIELNA_TARCZA;
-            double chance = valOf(Ev.PIEKIELNA_TARCZA) / 100.0;
-            if (hasShield && attackerEntity instanceof LivingEntity la && la != victim
-                    && random.nextDouble() < chance) {
-                e.setCancelled(true);
-                reflecting = true;
-                try {
-                    la.damage(e.getDamage(), victim);
-                } finally {
-                    reflecting = false;
-                }
-                victim.getWorld().playSound(victim.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1f, 1.2f);
-                victim.sendActionBar(Component.text("Odbito atak!", NamedTextColor.GOLD));
-                return;
-            }
-        }
-
-        // efekty pociskow (luki, kusza)
-        if (projEv != null) {
-            if (e.getEntity() instanceof LivingEntity pt) {
-                switch (projEv) {
-                    case LUK_KUPIDYNA -> {
-                        if (random.nextDouble() < valOf(Ev.LUK_KUPIDYNA) / 100.0) {
-                            eff(pt, PotionEffectType.BLINDNESS, 80, 0);
-                        }
-                    }
-                    case ARCUS_MAGNUS -> {
-                        e.setDamage(e.getDamage() + valOf(Ev.ARCUS_MAGNUS));
-                        pt.getWorld().strikeLightningEffect(pt.getLocation());
-                        pt.setVelocity(new Vector(0, 0.9, 0));
-                        eff(pt, PotionEffectType.WITHER, 80, 1);
-                        eff(pt, PotionEffectType.SLOWNESS, 40, 2);
-                    }
-                    case MARCHEWKOWA_KUSZA -> {
-                        if (shooter != null) {
-                            Vector pull = shooter.getLocation().toVector().subtract(pt.getLocation().toVector());
-                            double len = pull.length();
-                            if (len > 1.0) {
-                                pull.normalize().multiply(Math.min(1.8, 0.4 + len * 0.15)).setY(0.3);
-                                pt.setVelocity(pull);
-                            }
-                        }
-                    }
-                    default -> {
-                    }
-                }
-            }
-            return;
-        }
-
-        // efekty broni bialej
-        if (!(damager instanceof Player att)) return;
+        if (!(e.getDamager() instanceof Player att)) return;
         if (!(e.getEntity() instanceof LivingEntity mt)) return;
 
         double critMult = mech.critMultiplier(att);
@@ -508,17 +401,6 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         if (held == null) return;
 
         switch (held) {
-            case PIEKIELNY_MIECZ -> {
-                mt.setFireTicks((int) Math.round(valOf(held) * 20));
-                e.setDamage(e.getDamage() + 2.0);
-            }
-            case ZAJECZY_MIECZ -> eff(mt, PotionEffectType.JUMP_BOOST, (int) Math.round(valOf(held) * 20), 250);
-            case MARCHEWKOWY_MIECZ -> {
-                int ticks = Math.max(1, (int) Math.round(valOf(held) * 20));
-                eff(mt, PotionEffectType.SLOWNESS, ticks, 6);
-                eff(mt, PotionEffectType.JUMP_BOOST, ticks, 250);
-                mt.setVelocity(new Vector(0, 0, 0));
-            }
             case SIEKIERA_GRINCHA -> {
                 if (!onCd(att, held)) {
                     mt.getWorld().strikeLightningEffect(mt.getLocation());
@@ -529,20 +411,6 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
                         vp.sendActionBar(color("&7Zostałeś uderzony siekierą &agrincha&7!"));
                     }
                 }
-            }
-            case KOSA -> eff(mt, PotionEffectType.BLINDNESS, (int) Math.round(valOf(held) * 20), 0);
-            case LOPATA_GRINCHA -> {
-                eff(mt, PotionEffectType.SLOWNESS, (int) Math.round(valOf(held) * 20), 2);
-                eff(mt, PotionEffectType.HUNGER, 100, 1);
-            }
-            case ZATRUTY_OLOWEK -> {
-                eff(mt, PotionEffectType.POISON, (int) Math.round(valOf(held) * 20), 1);
-                eff(mt, PotionEffectType.NAUSEA, 100, 0);
-            }
-            case SPLESNIALA_KANAPKA -> {
-                eff(mt, PotionEffectType.HUNGER, 200, 2);
-                eff(mt, PotionEffectType.NAUSEA, 150, 0);
-                eff(mt, PotionEffectType.WEAKNESS, 100, 0);
             }
             case ZLAMANE_SERCE -> {
                 if (!onCd(att, held)) {
@@ -570,6 +438,7 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
             }
         }
     }
+
 
     // nieśmiertelność (Boski topór)
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -610,10 +479,6 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
                 protect = true;
                 break;
             }
-        }
-        if (!protect && p.getPersistentDataContainer().has(keyPardon, PersistentDataType.BYTE)) {
-            p.getPersistentDataContainer().remove(keyPardon);
-            protect = true;
         }
         if (protect) {
             PlayerInventory inv = p.getInventory();
@@ -690,43 +555,9 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
                 p.getWorld().playSound(p.getLocation(), Sound.ITEM_TOTEM_USE, 0.6f, 0.6f);
                 title(p, "", "&bAktywowałeś boski topór&7!");
             }
-            case ROG_JEDNOROZCA -> {
-                e.setCancelled(true);
-                mech.unicorn(p);
-            }
-            case ROZDZKA_ILUZJONISTY -> {
-                e.setCancelled(true);
-                if (onCd(p, ev)) return;
-                decoy(p, p.getLocation());
-                decoy(p, p.getLocation().add(1.5, 0, 0));
-                blink(p);
-            }
-            case LEGENDARNA_FONTANNA -> {
-                e.setCancelled(true);
-                Location loc = e.getClickedBlock() != null
-                        ? e.getClickedBlock().getLocation().add(0.5, 1, 0.5)
-                        : p.getLocation();
-                consumeOne(p);
-                spawnFountain(loc, (int) Math.round(valOf(ev)));
-            }
             case SAKIEWKA_DROPU -> {
                 e.setCancelled(true);
                 mech.openPouch(p, p.getInventory().getItemInMainHand());
-            }
-            case KSIEGA_ULASKAWIENIE -> {
-                e.setCancelled(true);
-                if (p.getPersistentDataContainer().has(keyPardon, PersistentDataType.BYTE)) {
-                    p.sendMessage(Component.text("Masz już aktywne ułaskawienie.", NamedTextColor.RED));
-                    return;
-                }
-                consumeOne(p);
-                p.getPersistentDataContainer().set(keyPardon, PersistentDataType.BYTE, (byte) 1);
-                p.sendMessage(Component.text("Następna śmierć nie odbierze Ci sprzętu.", NamedTextColor.GOLD));
-                p.getWorld().playSound(p.getLocation(), Sound.ITEM_TOTEM_USE, 0.6f, 1.2f);
-            }
-            case PLECAK_DRAKULI -> {
-                e.setCancelled(true);
-                openBackpack(p, p.getInventory().getItemInMainHand());
             }
             case WYRZUTNIA_HYDRO_KLATKI -> {
                 e.setCancelled(true);
@@ -758,60 +589,6 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
                 }
                 destroyBedrock(target.getLocation().add(0.5, 0.5, 0.5), (int) Math.round(valOf(ev)));
             }
-            case JAJKO_CREEPERA -> {
-                e.setCancelled(true);
-                Location loc = e.getClickedBlock() != null
-                        ? e.getClickedBlock().getRelative(e.getBlockFace()).getLocation().add(0.5, 0, 0.5)
-                        : p.getLocation().add(p.getLocation().getDirection().multiply(2));
-                consumeOne(p);
-                p.getWorld().spawn(loc, Creeper.class, c -> {
-                    c.setPowered(true);
-                    c.getPersistentDataContainer().set(keyOwner, PersistentDataType.STRING, p.getUniqueId().toString());
-                });
-            }
-            case PARAWAN -> {
-                e.setCancelled(true);
-                if (onCd(p, ev)) return;
-                BlockFace f = p.getFacing();
-                Block base = p.getLocation().getBlock().getRelative(f, 2);
-                int px = (f == BlockFace.NORTH || f == BlockFace.SOUTH) ? 1 : 0;
-                int pz = px == 1 ? 0 : 1;
-                List<Block> wall = new ArrayList<>();
-                for (int i = -2; i <= 2; i++) {
-                    for (int y = 0; y < 3; y++) {
-                        wall.add(base.getRelative(px * i, y, pz * i));
-                    }
-                }
-                tempBlocks(wall, Material.WHITE_WOOL, (int) Math.round(valOf(ev)));
-            }
-            case ANTY_COBWEB -> {
-                e.setCancelled(true);
-                if (onCd(p, ev)) return;
-                Block c = p.getLocation().getBlock();
-                for (int dx = -6; dx <= 6; dx++) {
-                    for (int dy = -3; dy <= 4; dy++) {
-                        for (int dz = -6; dz <= 6; dz++) {
-                            Block b = c.getRelative(dx, dy, dz);
-                            if (b.getType() == Material.COBWEB) b.setType(Material.AIR);
-                        }
-                    }
-                }
-                p.removePotionEffect(PotionEffectType.SLOWNESS);
-            }
-            case TURBO_DOMEK -> {
-                e.setCancelled(true);
-                consumeOne(p);
-                buildBox(p.getLocation(), 2, -1, 4, Material.COBBLESTONE, null, (int) Math.round(valOf(ev)));
-            }
-            case NIESKONCZONA_FAJERWERKA -> {
-                e.setCancelled(true);
-                if (!p.isGliding()) return;
-                if (onCd(p, ev)) return;
-                Vector v = p.getVelocity().add(p.getLocation().getDirection().multiply(0.8));
-                if (v.length() > 2.5) v = v.normalize().multiply(2.5);
-                p.setVelocity(v);
-                p.getWorld().spawnParticle(Particle.CLOUD, p.getLocation(), 20, 0.2, 0.2, 0.2, 0.05);
-            }
             case KREW_WAMPIRA -> {
                 e.setCancelled(true);
                 if (onCd(p, ev)) return;
@@ -831,118 +608,25 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
                 e.setCancelled(true);
                 mech.balloon(p);
             }
-            case CIEPLE_MLEKO, WAMPIRZE_JABLKO, MAGICZNY_CUKIEREK, PIERNIK -> {
+            case ROG_JEDNOROZCA -> {
                 e.setCancelled(true);
-                if (onCd(p, ev)) return;
-                useConsumable(p, ev);
-                consumeOne(p);
+                mech.unicorn(p);
+            }
+            case ROZDZKA_ILUZJONISTY -> {
+                e.setCancelled(true);
+                mech.illusionist(p);
             }
             default -> {
             }
         }
     }
 
-    private void useConsumable(Player p, Ev ev) {
-        switch (ev) {
-            case CIEPLE_MLEKO -> {
-                for (PotionEffectType t : NEGATIVE) p.removePotionEffect(t);
-                heal(p, 6.0);
-            }
-            case WAMPIRZE_JABLKO -> {
-                p.setHealth(p.getMaxHealth());
-                eff(p, PotionEffectType.ABSORPTION, 400, 1);
-            }
-            case MAGICZNY_CUKIEREK -> {
-                eff(p, PotionEffectType.SPEED, 400, 3);
-                eff(p, PotionEffectType.HASTE, 400, 3);
-            }
-            case PIERNIK -> {
-                PlayerInventory inv = p.getInventory();
-                ItemStack[] armor = inv.getArmorContents();
-                for (ItemStack piece : armor) {
-                    if (piece == null || piece.getType().isAir()) continue;
-                    ItemMeta m = piece.getItemMeta();
-                    if (m instanceof org.bukkit.inventory.meta.Damageable dm) {
-                        dm.setDamage(0);
-                        piece.setItemMeta(m);
-                    }
-                }
-                inv.setArmorContents(armor);
-                heal(p, 4.0);
-            }
-            default -> {
-            }
-        }
-        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.5f, 1.5f);
-    }
+
 
     // ================================================================ pomocnicze (bloki, ruch)
 
-    private void blink(Player p) {
-        World w = p.getWorld();
-        Location eye = p.getEyeLocation();
-        Vector dir = eye.getDirection();
-        double max = 8.0;
-        RayTraceResult r = w.rayTraceBlocks(eye, dir, max, FluidCollisionMode.NEVER, true);
-        double dist = max;
-        if (r != null) {
-            dist = Math.max(0, eye.toVector().distance(r.getHitPosition()) - 1.0);
-        }
-        for (Player other : w.getPlayers()) {
-            if (other != p && other.getLocation().distanceSquared(p.getLocation()) <= 36) {
-                other.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, 60, 0));
-            }
-        }
-        w.spawnParticle(Particle.PORTAL, p.getLocation().add(0, 1, 0), 40, 0.4, 0.8, 0.4, 0.5);
-        Location dest = p.getLocation().add(dir.clone().multiply(dist));
-        p.teleport(dest);
-        p.addPotionEffect(new PotionEffect(PotionEffectType.INVISIBILITY, 60, 0));
-        w.spawnParticle(Particle.PORTAL, dest.clone().add(0, 1, 0), 40, 0.4, 0.8, 0.4, 0.5);
-        w.playSound(dest, Sound.ENTITY_ENDERMAN_TELEPORT, 1f, 1f);
-    }
 
-    private void decoy(Player p, Location loc) {
-        ItemStack head = new ItemStack(Material.PLAYER_HEAD);
-        SkullMeta sm = (SkullMeta) head.getItemMeta();
-        sm.setOwningPlayer(p);
-        head.setItemMeta(sm);
-        ItemStack[] armor = p.getInventory().getArmorContents().clone();
-        final ArmorStand stand = loc.getWorld().spawn(loc, ArmorStand.class, a -> {
-            a.setArms(true);
-            a.setBasePlate(false);
-            a.customName(Component.text(p.getName()));
-            a.setCustomNameVisible(true);
-        });
-        stand.getEquipment().setArmorContents(armor);
-        stand.getEquipment().setHelmet(head);
-        Bukkit.getScheduler().runTaskLater(this, () -> stand.remove(), 100L);
-    }
 
-    private void spawnFountain(final Location loc, final int seconds) {
-        final World w = loc.getWorld();
-        final double radius = getConfig().getInt("fontanna.radius", 6);
-        final int durationTicks = Math.max(1, seconds) * 20;
-        w.playSound(loc, Sound.BLOCK_BEACON_ACTIVATE, 1f, 1.4f);
-        new BukkitRunnable() {
-            int t = 0;
-
-            @Override
-            public void run() {
-                t += 5;
-                if (t > durationTicks) {
-                    cancel();
-                    return;
-                }
-                w.spawnParticle(Particle.SPLASH, loc.clone().add(0, 1.5, 0), 60, 0.4, 0.9, 0.4, 0.1);
-                w.spawnParticle(Particle.HAPPY_VILLAGER, loc.clone().add(0, 1, 0), 6, radius / 2, 0.5, radius / 2, 0);
-                for (Player pl : w.getPlayers()) {
-                    if (pl.getLocation().distanceSquared(loc) <= radius * radius) {
-                        pl.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 60, 1, true, true, true));
-                    }
-                }
-            }
-        }.runTaskTimer(this, 0L, 5L);
-    }
 
     /** Tymczasowo zamienia puste bloki na inny material, potem przywraca. */
     public void tempBlocks(List<Block> blocks, Material mat, int seconds) {
@@ -961,27 +645,6 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         }, Math.max(1, seconds) * 20L);
     }
 
-    /** Pusty szescian wokol punktu: z klatka (shell) i opcjonalnym wypelnieniem (inner). */
-    public void buildBox(Location center, int half, int below, int above, Material shell, Material inner, int seconds) {
-        Block c = center.getBlock();
-        List<Block> shellBlocks = new ArrayList<>();
-        List<Block> innerBlocks = new ArrayList<>();
-        for (int dx = -half; dx <= half; dx++) {
-            for (int dz = -half; dz <= half; dz++) {
-                for (int dy = below; dy <= above; dy++) {
-                    boolean edge = Math.abs(dx) == half || Math.abs(dz) == half || dy == below || dy == above;
-                    Block b = c.getRelative(dx, dy, dz);
-                    if (edge) {
-                        shellBlocks.add(b);
-                    } else if (inner != null && dy >= 0 && dy < above) {
-                        innerBlocks.add(b);
-                    }
-                }
-            }
-        }
-        tempBlocks(shellBlocks, shell, seconds);
-        if (inner != null) tempBlocks(innerBlocks, inner, seconds);
-    }
 
     /** Turbo-Trap: pulapka budowana warstwa po warstwie od dolu. */
     private void buildTrap(Location center, final Material shell, final int seconds) {
@@ -1020,9 +683,11 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         w.spawnParticle(Particle.CLOUD, c, 30, 1, 1, 1, 0.1);
     }
 
-    /** Bombarda maxima: wybuch niszczacy wszystko opr. skaly macierzystej, z szansa na ogien. */
-    private void bombard(Location c, int r) {
+    /** Bombarda maxima: maly wybuch jak creeper, bloki rozsypuja sie jako przedmioty obok krateru. */
+    private void bombard(Location c, int r, Player shooter) {
         World w = c.getWorld();
+        double dropChance = getConfig().getDouble("bombarda.drop-chance", 0.7);
+        double fireChance = getConfig().getDouble("bombarda.fire-chance", 0.0);
         List<Block> removed = new ArrayList<>();
         for (int dx = -r; dx <= r; dx++) {
             for (int dy = -r; dy <= r; dy++) {
@@ -1033,18 +698,35 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
                     Block b = w.getBlockAt(c.getBlockX() + dx, y, c.getBlockZ() + dz);
                     Material t = b.getType();
                     if (t.isAir() || t == Material.BEDROCK || t.getHardness() < 0) continue;
+                    if (mech.isShell(b)) continue;
+                    List<ItemStack> drops = new ArrayList<>(b.getDrops());
                     b.setType(Material.AIR, false);
                     removed.add(b);
+                    if (random.nextDouble() < dropChance) {
+                        Location dl = b.getLocation().add(0.5, 0.5, 0.5);
+                        for (ItemStack d : drops) {
+                            Item it = w.dropItem(dl, d);
+                            it.setVelocity(new Vector((random.nextDouble() - 0.5) * 0.5,
+                                    0.2 + random.nextDouble() * 0.4, (random.nextDouble() - 0.5) * 0.5));
+                        }
+                    }
                 }
             }
         }
-        for (Block b : removed) {
-            if (random.nextDouble() < 0.3 && b.getRelative(BlockFace.DOWN).getType().isSolid()) {
-                b.setType(Material.FIRE, false);
+        if (fireChance > 0) {
+            for (Block b : removed) {
+                if (random.nextDouble() < fireChance && b.getRelative(BlockFace.DOWN).getType().isSolid()) {
+                    b.setType(Material.FIRE, false);
+                }
             }
         }
-        w.createExplosion(c, 0f, false, false);
+        if (shooter != null) {
+            w.createExplosion(c, 1.5f, false, false, shooter);
+        } else {
+            w.createExplosion(c, 1.5f, false, false);
+        }
     }
+
 
     // ================================================================ pociski
 
@@ -1055,8 +737,7 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         if (ev == null) ev = idOf(p.getInventory().getItemInOffHand());
         if (ev == null) return;
         // cooldown dla zwyklych rzutow / strzalow
-        if (ev == Ev.SNIEZKA || ev == Ev.TURBO_TRAP || ev == Ev.HYDRO_TROJZAB
-                || ev == Ev.SNIEZYNKA || ev == Ev.LEWE_JAJKO) {
+        if (ev == Ev.SNIEZKA || ev == Ev.TURBO_TRAP || ev == Ev.HYDRO_TROJZAB) {
             if (onCd(p, ev)) {
                 e.setCancelled(true);
                 return;
@@ -1071,6 +752,8 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         String tag = pr.getPersistentDataContainer().get(keyProj, PersistentDataType.STRING);
         Ev ev = Ev.byId(tag);
         if (ev == null) return;
+        // kazdy pocisk dziala tylko raz (zapobiega podwojnym klatkom / wybuchom)
+        pr.getPersistentDataContainer().set(keyProj, PersistentDataType.STRING, "done");
         Player shooter = pr.getShooter() instanceof Player sp ? sp : null;
         Location loc;
         if (e.getHitEntity() != null) {
@@ -1096,20 +779,6 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
                     }
                 }
             }
-            case SNIEZYNKA -> {
-                if (e.getHitEntity() instanceof LivingEntity hit2) {
-                    hit2.setFreezeTicks(200);
-                    eff(hit2, PotionEffectType.SLOWNESS, (int) Math.round(valOf(ev) * 20), 2);
-                }
-            }
-            case LEWE_JAJKO -> {
-                for (Entity n : w.getNearbyEntities(loc, 3, 3, 3)) {
-                    if (n instanceof LivingEntity le && le != shooter) {
-                        eff(le, PotionEffectType.LEVITATION, 40, 1);
-                        eff(le, PotionEffectType.NAUSEA, 100, 0);
-                    }
-                }
-            }
             case TURBO_TRAP -> buildTrap(loc, Material.COBBLESTONE, getConfig().getInt("turbo-trap.seconds", 15));
             case HYDRO_TROJZAB -> {
                 w.strikeLightningEffect(loc);
@@ -1131,27 +800,25 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
                 pr.remove();
             }
             case BOMBARDA_MAXIMA -> {
-                bombard(loc, (int) Math.round(valOf(ev)));
+                bombard(loc, (int) Math.round(valOf(ev)), shooter);
                 pr.remove();
             }
             case WYRZUTNIA_HYDRO_KLATKI -> {
                 mech.hydroCage(loc);
                 pr.remove();
             }
+            case WEDKA_NIELOTA -> {
+                if (shooter != null && e.getHitEntity() instanceof Player victim && victim != shooter) {
+                    if (!mech.isCursed(victim) && !onCd(shooter, ev)) {
+                        mech.curse(victim, shooter);
+                    }
+                }
+            }
             default -> {
             }
         }
     }
 
-    @EventHandler
-    public void onCreeperTarget(EntityTargetEvent e) {
-        if (!(e.getEntity() instanceof Creeper c)) return;
-        String owner = c.getPersistentDataContainer().get(keyOwner, PersistentDataType.STRING);
-        if (owner == null) return;
-        if (e.getTarget() instanceof Player t && t.getUniqueId().toString().equals(owner)) {
-            e.setCancelled(true);
-        }
-    }
 
     // ================================================================ wedki
 
@@ -1160,34 +827,14 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         Player p = e.getPlayer();
         Ev ev = idOf(p.getInventory().getItemInMainHand());
         if (ev == null) ev = idOf(p.getInventory().getItemInOffHand());
-        if (ev == null || e.getHook() == null) return;
-        PlayerFishEvent.State s = e.getState();
-
-        if (ev == Ev.WEDKA_SURFERKA) {
-            if (s != PlayerFishEvent.State.IN_GROUND && s != PlayerFishEvent.State.REEL_IN
-                    && s != PlayerFishEvent.State.CAUGHT_ENTITY) return;
-            if (onCd(p, Ev.WEDKA_SURFERKA)) return;
-            Location hook = e.getHook().getLocation();
-            Vector v = hook.toVector().subtract(p.getLocation().toVector());
-            double len = v.length();
-            if (len < 1.5) return;
-            v.normalize().multiply(Math.min(0.5 + len * 0.12, 2.2));
-            v.setY(v.getY() + 0.35);
-            p.setVelocity(v);
-            p.getWorld().playSound(p.getLocation(), Sound.ENTITY_FISHING_BOBBER_RETRIEVE, 1f, 0.8f);
-        } else if (ev == Ev.WEDKA_NIELOTA) {
-            if (s == PlayerFishEvent.State.CAUGHT_ENTITY && e.getCaught() instanceof Player victim && victim != p) {
-                if (onCd(p, Ev.WEDKA_NIELOTA)) return;
-                mech.curse(victim, p);
-            }
-        } else if (ev == Ev.WEDKA_GUARDIANA) {
-            if (s == PlayerFishEvent.State.CAUGHT_ENTITY && e.getCaught() instanceof LivingEntity le && le != p) {
-                if (onCd(p, Ev.WEDKA_GUARDIANA)) return;
-                final Guardian g = le.getWorld().spawn(le.getLocation().add(0, 2, 0), Guardian.class, gg -> gg.setTarget(le));
-                Bukkit.getScheduler().runTaskLater(this, () -> g.remove(), (long) Math.round(valOf(Ev.WEDKA_GUARDIANA) * 20));
-            }
+        if (ev != Ev.WEDKA_NIELOTA || e.getHook() == null) return;
+        if (e.getState() == PlayerFishEvent.State.CAUGHT_ENTITY && e.getCaught() instanceof Player victim && victim != p) {
+            if (mech.isCursed(victim)) return;
+            if (onCd(p, Ev.WEDKA_NIELOTA)) return;
+            mech.curse(victim, p);
         }
     }
+
 
     // ================================================================ blokady zwyklych zachowan
 
@@ -1217,45 +864,8 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
 
     // ================================================================ plecak
 
-    private void openBackpack(Player p, ItemStack item) {
-        ItemMeta m = item.getItemMeta();
-        String id = m.getPersistentDataContainer().get(keyBag, PersistentDataType.STRING);
-        if (id == null) {
-            id = UUID.randomUUID().toString();
-            m.getPersistentDataContainer().set(keyBag, PersistentDataType.STRING, id);
-            item.setItemMeta(m);
-            p.getInventory().setItemInMainHand(item);
-        }
-        BackpackHolder h = new BackpackHolder(id);
-        Inventory inv = Bukkit.createInventory(h, 27, Component.text("Plecak Drakuli", NamedTextColor.DARK_RED));
-        h.inv = inv;
-        for (int i = 0; i < 27; i++) {
-            ItemStack s = bagData.getItemStack(id + "." + i);
-            if (s != null) inv.setItem(i, s);
-        }
-        p.openInventory(inv);
-    }
 
-    @EventHandler
-    public void onClose(InventoryCloseEvent e) {
-        if (!(e.getInventory().getHolder() instanceof BackpackHolder h)) return;
-        for (int i = 0; i < 27; i++) {
-            bagData.set(h.id + "." + i, e.getInventory().getItem(i));
-        }
-        try {
-            bagData.save(bagFile);
-        } catch (IOException ex) {
-            getLogger().warning("Nie udało się zapisać plecaków: " + ex.getMessage());
-        }
-    }
 
-    @EventHandler
-    public void onClick(InventoryClickEvent e) {
-        if (!(e.getView().getTopInventory().getHolder() instanceof BackpackHolder)) return;
-        if (idOf(e.getCurrentItem()) == Ev.PLECAK_DRAKULI || idOf(e.getCursor()) == Ev.PLECAK_DRAKULI) {
-            e.setCancelled(true);
-        }
-    }
 
     // ================================================================ komendy
 

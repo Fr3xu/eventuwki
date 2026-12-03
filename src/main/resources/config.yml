@@ -5,9 +5,6 @@ excalibur:
   start-sharpness: 6
   max-sharpness: 7
 
-fontanna:
-  radius: 6
-
 unicorn:
   destroy-blocks: true        # false = jednorozec tylko ogluszy, nie niszczy blokow
 
@@ -33,3 +30,10 @@ elytra:
 
 turbo-trap:
   seconds: 15
+
+bombarda:
+  drop-chance: 0.7            # szansa, ze zniszczony blok wypadnie jako przedmiot obok krateru
+  fire-chance: 0.0            # szansa na ogien w kraterze (0 = brak)
+
+iluzjonista:
+  clones: 3                   # ile klonow tworzy rozdzka
