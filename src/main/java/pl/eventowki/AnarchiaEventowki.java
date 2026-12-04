@@ -56,8 +56,12 @@ import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.ArmorMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.SkullMeta;
+import org.bukkit.inventory.meta.trim.ArmorTrim;
+import org.bukkit.inventory.meta.trim.TrimMaterial;
+import org.bukkit.inventory.meta.trim.TrimPattern;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
@@ -120,6 +124,9 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         ENCH_MAP.put("CURSE_OF_VANISHING", "vanishing_curse");
         ENCH_MAP.put("AQUA_AFFINITY", "aqua_affinity");
         ENCH_MAP.put("KNOCKBACK", "knockback");
+        ENCH_MAP.put("DIG_SPEED", "efficiency");
+        ENCH_MAP.put("LOOT_BONUS_BLOCKS", "fortune");
+        ENCH_MAP.put("PROTECTION_ENVIRONMENTAL", "protection");
     }
 
     // ================================================================ start / stop
@@ -289,6 +296,16 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         }
     }
 
+    /** Glowa gracza z podana tekstura (base64). */
+    public ItemStack headFromBase64(String base64) {
+        ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+        if (base64 != null && head.getItemMeta() instanceof SkullMeta sm) {
+            applySkin(sm, base64);
+            head.setItemMeta(sm);
+        }
+        return head;
+    }
+
     public ItemStack create(Ev ev, int amount) {
         ItemStack item = new ItemStack(ev.material, Math.max(1, amount));
         ItemMeta meta = item.getItemMeta();
@@ -332,7 +349,12 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
             meta.setMaxStackSize(8);
         }
         meta.setUnbreakable(ev.unbreakable());
-        if (ev != Ev.EXCALIBUR) {
+        if (ev.armorTrim()) {
+            meta.addItemFlags(ItemFlag.HIDE_ARMOR_TRIM);
+            if (meta instanceof ArmorMeta am) {
+                am.setTrim(new ArmorTrim(TrimMaterial.AMETHYST, TrimPattern.COAST));
+            }
+        } else if (!ev.showEnchants()) {
             meta.addItemFlags(ItemFlag.HIDE_ENCHANTS, ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_UNBREAKABLE);
         }
         meta.getPersistentDataContainer().set(keyId, PersistentDataType.STRING, ev.id);
@@ -360,6 +382,22 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         } else {
             hand.setAmount(left);
             p.getInventory().setItemInMainHand(hand);
+        }
+    }
+
+    /** Zuzywa 1 sztuke z podanej reki (glowna albo druga). */
+    private void consumeHand(Player p, EquipmentSlot slot) {
+        if (slot == EquipmentSlot.OFF_HAND) {
+            ItemStack h = p.getInventory().getItemInOffHand().clone();
+            int left = h.getAmount() - 1;
+            if (left <= 0) {
+                p.getInventory().setItemInOffHand(null);
+            } else {
+                h.setAmount(left);
+                p.getInventory().setItemInOffHand(h);
+            }
+        } else {
+            consumeOne(p);
         }
     }
 
@@ -422,6 +460,7 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
                     eff(mt, PotionEffectType.SLOW_FALLING, ticks, 1);
                     eff(mt, PotionEffectType.SLOWNESS, ticks, 1);
                     mt.getWorld().playSound(mt.getLocation(), Sound.BLOCK_GLASS_BREAK, 1f, 1.5f);
+                    consumeOne(att);
                     att.sendActionBar(color("&7Złamałeś &dserce&7 graczowi &f" + mt.getName()));
                     if (mt instanceof Player vp) {
                         vp.sendActionBar(color("&7Twoje &dserduszko &7zostało złamane!"));
@@ -434,13 +473,20 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
                     List<ItemStack> contents = new ArrayList<>(Arrays.asList(ti.getStorageContents()));
                     Collections.shuffle(contents);
                     ti.setStorageContents(contents.toArray(new ItemStack[0]));
+                    consumeOne(att);
                 }
             }
+            case KOSA -> {
+                if (mt instanceof Player vp && !onCd(att, held)) {
+                    mech.dimension(att, vp);
+                }
+            }
+            case PIEKIELNY_MIECZ -> mech.hellFire(att, mt);
+            case ROZDZKA_ILUZJONISTY -> mech.illusionistFangs(att);
             default -> {
             }
         }
     }
-
 
     // nieśmiertelność (Boski topór)
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -520,11 +566,14 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
     public void onInteract(PlayerInteractEvent e) {
         if (e.getHand() != EquipmentSlot.HAND) return;
         Action a = e.getAction();
-        if (a == Action.LEFT_CLICK_BLOCK) {
+        if (a == Action.LEFT_CLICK_BLOCK || a == Action.LEFT_CLICK_AIR) {
             Player lp = e.getPlayer();
-            if (idOf(lp.getInventory().getItemInMainHand()) == Ev.DYNAMIT && e.getClickedBlock() != null) {
+            Ev lev = idOf(lp.getInventory().getItemInMainHand());
+            if (lev == Ev.DYNAMIT && a == Action.LEFT_CLICK_BLOCK && e.getClickedBlock() != null) {
                 e.setCancelled(true);
                 dynamite(lp, e.getClickedBlock());
+            } else if (lev == Ev.ROZDZKA_ILUZJONISTY) {
+                mech.illusionistFangs(lp);
             }
             return;
         }
@@ -573,12 +622,14 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
                 e.setCancelled(true);
                 if (onCd(p, ev)) return;
                 launchFire(p);
+                consumeOne(p);
                 p.getWorld().playSound(p.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 1f, 0.8f);
             }
             case BOMBARDA_MAXIMA -> {
                 e.setCancelled(true);
                 if (onCd(p, ev)) return;
                 launchFire(p);
+                consumeOne(p);
             }
             case HYDRO_TROJZAB -> {
                 if (!p.isSneaking()) return;
@@ -617,7 +668,7 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
             }
             case ROZDZKA_ILUZJONISTY -> {
                 e.setCancelled(true);
-                mech.illusionist(p);
+                mech.illusionistClone(p);
             }
             default -> {
             }
@@ -687,6 +738,7 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         if (onCd(p, Ev.DYNAMIT)) return;
         Location c = target.getLocation().add(0.5, 0.5, 0.5);
         target.setType(Material.AIR);
+        consumeOne(p);
         w.createExplosion(c, 0f, false, false);
         w.spawnParticle(Particle.CLOUD, c, 20, 0.3, 0.3, 0.3, 0.05);
     }
@@ -866,7 +918,9 @@ public class AnarchiaEventowki extends JavaPlugin implements Listener, CommandEx
         }
         if (ev == Ev.BLOK_WIDMO) {
             e.setCancelled(true);
-            mech.widmo(e.getPlayer(), e.getBlock().getLocation());
+            if (mech.widmo(e.getPlayer(), e.getBlock().getLocation())) {
+                consumeHand(e.getPlayer(), e.getHand());
+            }
             return;
         }
         e.setCancelled(true);

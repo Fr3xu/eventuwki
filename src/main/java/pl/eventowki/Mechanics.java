@@ -18,16 +18,22 @@ import org.bukkit.boss.BossBar;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EvokerFangs;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.FallingBlock;
 import org.bukkit.entity.Horse;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityResurrectEvent;
+import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityToggleGlideEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -47,6 +53,7 @@ import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.util.EulerAngle;
 import org.bukkit.util.Vector;
 
 import java.io.File;
@@ -71,6 +78,7 @@ public class Mechanics implements Listener {
     private final NamespacedKey keyWidmo;
     private final NamespacedKey keyFall;
     private final NamespacedKey keyClone;
+    private final NamespacedKey keyFang;
 
     private final Map<UUID, Long> noGlideUntil = new HashMap<>();
     private final Map<UUID, Long> critUntil = new HashMap<>();
@@ -84,6 +92,8 @@ public class Mechanics implements Listener {
     private final Map<UUID, BossBar> curseBars = new HashMap<>();
     private final List<Cage> cages = new ArrayList<>();
     private final Map<String, Lantern> lanterns = new HashMap<>();
+    private final Map<UUID, Dim> dims = new HashMap<>();
+    private final Map<UUID, BukkitRunnable> fireTasks = new HashMap<>();
 
     private File pouchFile;
     private YamlConfiguration pouchData;
@@ -98,6 +108,17 @@ public class Mechanics implements Listener {
             this.center = center;
             this.radius = radius;
         }
+    }
+
+    private static class Dim {
+        Player a;
+        Player b;
+        double cx;
+        double cz;
+        double cy;
+        BossBar bar;
+        BukkitRunnable task;
+        boolean ended = false;
     }
 
     private static class Lantern {
@@ -128,6 +149,7 @@ public class Mechanics implements Listener {
         keyWidmo = new NamespacedKey(pl, "widmo");
         keyFall = new NamespacedKey(pl, "fall");
         keyClone = new NamespacedKey(pl, "clone");
+        keyFang = new NamespacedKey(pl, "fang");
         pouchFile = new File(pl.getDataFolder(), "pouches.yml");
         pouchData = YamlConfiguration.loadConfiguration(pouchFile);
     }
@@ -183,6 +205,9 @@ public class Mechanics implements Listener {
             }
         }
         for (BossBar b : curseBars.values()) b.removeAll();
+        for (Dim d : new ArrayList<>(new HashSet<>(dims.values()))) {
+            endDimension(d);
+        }
     }
 
     // ================================================================ skala postaci
@@ -444,14 +469,19 @@ public class Mechanics implements Listener {
             for (int dy = -radius - 1; dy <= radius + 1; dy++) {
                 for (int dz = -radius - 1; dz <= radius + 1; dz++) {
                     double d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-                    if (d > radius || d < radius - 1.0) continue;
+                    if (d > radius) continue;
+                    boolean outer = d >= radius - 1.0;
                     int y = cy + dy;
                     if (y < w.getMinHeight() || y >= w.getMaxHeight()) continue;
                     Block b = w.getBlockAt(cx + dx, y, cz + dz);
                     Material orig = b.getType();
                     if (!orig.isAir() && orig.getHardness() < 0) continue;
-                    saved.add(b.getState());
-                    cage.shell.add(blockKey(b));
+                    // wnetrze: zamieniamy wszystkie bloki, powietrze zostaje; powloka: takze powietrze
+                    if (!outer && orig.isAir()) continue;
+                    BlockState st = b.getState();
+                    if (st instanceof InventoryHolder) continue;   // skrzynki, piece itp. zostaja bez zmian
+                    saved.add(st);
+                    if (outer) cage.shell.add(blockKey(b));
                     b.setType(cageMat(orig), false);
                 }
             }
@@ -530,6 +560,12 @@ public class Mechanics implements Listener {
     @EventHandler
     public void onTeleport(PlayerTeleportEvent e) {
         Player p = e.getPlayer();
+        Dim dm = dims.get(p.getUniqueId());
+        if (dm != null && e.getTo() != null && !insideDim(dm, e.getTo())) {
+            e.setCancelled(true);
+            pl.title(p, "", "&cNie możesz uciec z &5innego wymiaru&c!");
+            return;
+        }
         if (e.getTo() != null && cageAt(e.getTo()) != null && cageAt(e.getFrom()) == null) {
             e.setCancelled(true);
             pl.title(p, "", "&cNie można się teleportować do Hydro Klatki!");
@@ -623,8 +659,8 @@ public class Mechanics implements Listener {
 
     // ================================================================ Blok widmo
 
-    void widmo(Player p, Location loc) {
-        if (pl.onCd(p, Ev.BLOK_WIDMO)) return;
+    boolean widmo(Player p, Location loc) {
+        if (pl.onCd(p, Ev.BLOK_WIDMO)) return false;
         int hearts = (int) Math.round(pl.valOf(Ev.BLOK_WIDMO));
         int duration = pl.getConfig().getInt("widmo.duration", 150);
         double radius = pl.getConfig().getInt("widmo.radius", 20);
@@ -636,6 +672,7 @@ public class Mechanics implements Listener {
             if (o.getLocation().distanceSquared(loc) > radius * radius) continue;
             applyWidmo(o, hearts, duration);
         }
+        return true;
     }
 
     private String fmtTime(int s) {
@@ -697,12 +734,13 @@ public class Mechanics implements Listener {
 
     void balloon(Player p) {
         if (pl.onCd(p, Ev.BALONIK_Z_HELEM)) return;
+        pl.consumeOne(p);
         final int pop = Math.max(1, (int) Math.round(pl.valOf(Ev.BALONIK_Z_HELEM)));
         final double speed = pl.getConfig().getDouble("balonik.speed-blocks-per-second", 3.0);
         final double step = speed * 4.0 / 20.0;
         Location start = p.getLocation().add(0, 2.5, 0);
         final World w = start.getWorld();
-        ItemStack head = pl.create(Ev.BALONIK_Z_HELEM, 1);
+        ItemStack head = pl.headFromBase64(Ev.BALONIK_Z_HELEM.activeSkin());
         final ArmorStand stand = w.spawn(start, ArmorStand.class, a -> {
             a.setInvisible(true);
             a.setGravity(false);
@@ -858,79 +896,322 @@ public class Mechanics implements Listener {
 
     // ================================================================ Rozdzka iluzjonisty
 
-    void illusionist(final Player p) {
-        if (pl.onCd(p, Ev.ROZDZKA_ILUZJONISTY)) return;
-        final int seconds = Math.max(1, (int) Math.round(pl.valOf(Ev.ROZDZKA_ILUZJONISTY)));
-        final int count = Math.max(1, pl.getConfig().getInt("iluzjonista.clones", 3));
+    private Location groundAt(Location l) {
+        World w = l.getWorld();
+        int x = l.getBlockX();
+        int z = l.getBlockZ();
+        int y0 = l.getBlockY();
+        for (int y = y0 + 2; y >= y0 - 3; y--) {
+            Block b = w.getBlockAt(x, y, z);
+            if (b.getType().isSolid() && !w.getBlockAt(x, y + 1, z).getType().isSolid()) {
+                return new Location(w, x + 0.5, y + 1, z + 0.5);
+            }
+        }
+        return null;
+    }
+
+    /** LPM: 3 fale Szczek Evokera na wprost. */
+    void illusionistFangs(final Player p) {
+        final Ev ev = Ev.ROZDZKA_ILUZJONISTY;
+        int cdSeconds = Math.max(1, (int) Math.round(pl.valOf(ev)));
+        if (pl.onCooldown(p, "lpm:" + ev.id, cdSeconds)) return;
+        final int waves = pl.getConfig().getInt("iluzjonista.waves", 3);
+        final double gap = pl.getConfig().getDouble("iluzjonista.distance-between-waves", 2.0);
+        final int delay = pl.getConfig().getInt("iluzjonista.delay-between-waves", 5);
+        Vector dir = p.getLocation().getDirection();
+        dir.setY(0);
+        if (dir.lengthSquared() < 0.01) dir = new Vector(0, 0, 1);
+        dir.normalize();
+        final Vector fd = dir;
+        final Vector side = new Vector(-fd.getZ(), 0, fd.getX());
+        final Location base = p.getLocation();
         final World w = p.getWorld();
+        for (int wv = 0; wv < waves; wv++) {
+            final int wave = wv;
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                for (int k = -1; k <= 1; k++) {
+                    Location l = base.clone().add(fd.clone().multiply(gap * (wave + 1))).add(side.clone().multiply(k));
+                    Location g = groundAt(l);
+                    if (g == null) continue;
+                    w.spawn(g, EvokerFangs.class, f -> {
+                        f.setOwner(p);
+                        f.getPersistentDataContainer().set(keyFang, PersistentDataType.BYTE, (byte) 1);
+                    });
+                }
+            }, (long) wave * delay);
+        }
+        w.playSound(p.getLocation(), Sound.ENTITY_ILLUSIONER_CAST_SPELL, 1f, 1f);
+        pl.title(p, "", "&aSzczęki Evokera&7 zostały &aaktywowane&7!");
+    }
+
+    /** Szczeki zadaja stale obrazenia (ignoruja zbroje i odpornosci). */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onFangDamage(EntityDamageByEntityEvent e) {
+        if (!(e.getDamager() instanceof EvokerFangs f)) return;
+        if (!f.getPersistentDataContainer().has(keyFang, PersistentDataType.BYTE)) return;
+        if (f.getOwner() != null && f.getOwner().equals(e.getEntity())) {
+            e.setCancelled(true);
+            return;
+        }
+        double dmg = pl.getConfig().getDouble("iluzjonista.fangs-damage", 8.0);
+        for (EntityDamageEvent.DamageModifier mod : EntityDamageEvent.DamageModifier.values()) {
+            if (mod != EntityDamageEvent.DamageModifier.BASE && e.isApplicable(mod)) {
+                e.setDamage(mod, 0.0);
+            }
+        }
+        e.setDamage(dmg);
+    }
+
+    /** PPM: znikasz na kilka sekund i tworzysz klona biegnacego prosto przed siebie. */
+    void illusionistClone(final Player p) {
+        if (pl.onCd(p, Ev.ROZDZKA_ILUZJONISTY)) return;
+        final int invis = pl.getConfig().getInt("iluzjonista.invisibility-seconds", 4);
+        final int runSeconds = pl.getConfig().getInt("iluzjonista.clone-run-seconds", 4);
+        final double speed = pl.getConfig().getDouble("iluzjonista.clone-speed", 0.3);
+        final World w = p.getWorld();
+
         final ItemStack head = new ItemStack(Material.PLAYER_HEAD);
         SkullMeta sm = (SkullMeta) head.getItemMeta();
         sm.setOwningPlayer(p);
         head.setItemMeta(sm);
         final ItemStack[] armor = p.getInventory().getArmorContents().clone();
-        final List<ArmorStand> clones = new ArrayList<>();
-        final List<Vector> dirs = new ArrayList<>();
-        for (int i = 0; i < count; i++) {
-            double ang = Math.PI * 2 * i / count + pl.random.nextDouble();
-            dirs.add(new Vector(Math.cos(ang), 0, Math.sin(ang)));
-            ArmorStand stand = w.spawn(p.getLocation(), ArmorStand.class, a -> {
-                a.setArms(true);
-                a.setBasePlate(false);
-                a.setGravity(false);
-                a.customName(Component.text(p.getName()));
-                a.setCustomNameVisible(true);
-                a.getPersistentDataContainer().set(keyClone, PersistentDataType.BYTE, (byte) 1);
-            });
-            stand.getEquipment().setArmorContents(armor);
-            stand.getEquipment().setHelmet(head);
-            stand.getEquipment().setHelmetDropChance(0f);
-            stand.getEquipment().setChestplateDropChance(0f);
-            stand.getEquipment().setLeggingsDropChance(0f);
-            stand.getEquipment().setBootsDropChance(0f);
-            clones.add(stand);
-        }
-        pl.eff(p, PotionEffectType.INVISIBILITY, 80, 0);
-        pl.eff(p, PotionEffectType.SPEED, 80, 2);
-        w.spawnParticle(Particle.CLOUD, p.getLocation().add(0, 1, 0), 40, 0.5, 0.8, 0.5, 0.05);
-        w.playSound(p.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 1f, 1.2f);
-        pl.title(p, "", "&9Klony &7pobiegły w różne strony!");
+        final ArmorStand stand = w.spawn(p.getLocation(), ArmorStand.class, a -> {
+            a.setArms(true);
+            a.setBasePlate(false);
+            a.setGravity(false);
+            a.customName(Component.text(p.getName()));
+            a.setCustomNameVisible(true);
+            a.getPersistentDataContainer().set(keyClone, PersistentDataType.BYTE, (byte) 1);
+        });
+        stand.getEquipment().setArmorContents(armor);
+        stand.getEquipment().setHelmet(head);
+        stand.getEquipment().setHelmetDropChance(0f);
+        stand.getEquipment().setChestplateDropChance(0f);
+        stand.getEquipment().setLeggingsDropChance(0f);
+        stand.getEquipment().setBootsDropChance(0f);
 
+        Vector d0 = p.getLocation().getDirection();
+        d0.setY(0);
+        if (d0.lengthSquared() < 0.01) d0 = new Vector(0, 0, 1);
+        d0.normalize();
+        final Vector dir = d0;
+
+        // zniknięcie
+        pl.eff(p, PotionEffectType.INVISIBILITY, invis * 20, 0);
+        for (Player o : Bukkit.getOnlinePlayers()) {
+            if (o != p) o.hidePlayer(pl, p);
+        }
+        w.spawnParticle(Particle.CLOUD, p.getLocation().add(0, 1, 0), 40, 0.5, 0.8, 0.5, 0.05);
+        w.playSound(p.getLocation(), Sound.ENTITY_ILLUSIONER_PREPARE_BLINDNESS, 1f, 1.2f);
+        pl.title(p, "", "&aZniknięcie &7zostało &aaktywowane&7!");
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            for (Player o : Bukkit.getOnlinePlayers()) {
+                if (o != p) o.showPlayer(pl, p);
+            }
+            if (p.isOnline()) pl.title(p, "", "&cZnowu jesteś widoczny!");
+        }, invis * 20L);
+
+        // bieg klona
         new BukkitRunnable() {
             int t = 0;
 
             @Override
             public void run() {
                 t += 2;
-                boolean end = t > seconds * 20;
-                for (int i = 0; i < clones.size(); i++) {
-                    ArmorStand s = clones.get(i);
-                    if (!s.isValid()) continue;
-                    if (end) {
-                        w.spawnParticle(Particle.CLOUD, s.getLocation().add(0, 1, 0), 20, 0.3, 0.5, 0.3, 0.05);
-                        s.remove();
-                        continue;
-                    }
-                    Vector dir = dirs.get(i);
-                    Location next = s.getLocation().add(dir.clone().multiply(0.35));
-                    Block feet = next.getBlock();
-                    if (feet.getType().isSolid()) {
-                        if (!feet.getRelative(BlockFace.UP).getType().isSolid()) {
-                            next.add(0, 1, 0);
-                        } else {
-                            double ang = pl.random.nextDouble() * Math.PI * 2;
-                            dirs.set(i, new Vector(Math.cos(ang), 0, Math.sin(ang)));
-                            continue;
-                        }
-                    } else if (!feet.getRelative(BlockFace.DOWN).getType().isSolid()) {
-                        next.add(0, -1, 0);
-                    }
-                    next.setDirection(dir);
-                    s.teleport(next);
+                if (!stand.isValid()) {
+                    cancel();
+                    return;
                 }
-                if (end) cancel();
+                if (t > runSeconds * 20) {
+                    w.spawnParticle(Particle.CLOUD, stand.getLocation().add(0, 1, 0), 20, 0.3, 0.5, 0.3, 0.05);
+                    stand.remove();
+                    cancel();
+                    return;
+                }
+                Location next = stand.getLocation().add(dir.clone().multiply(speed * 2));
+                Block feet = next.getBlock();
+                boolean blocked = false;
+                if (feet.getType().isSolid()) {
+                    if (!feet.getRelative(BlockFace.UP).getType().isSolid()) {
+                        next.add(0, 1, 0);
+                    } else {
+                        blocked = true;
+                    }
+                } else if (!feet.getRelative(BlockFace.DOWN).getType().isSolid()) {
+                    next.add(0, -1, 0);
+                }
+                double swing = Math.sin((t / 2) * 0.9) * 0.9;
+                stand.setRightArmPose(new EulerAngle(swing, 0, 0));
+                stand.setLeftArmPose(new EulerAngle(-swing, 0, 0));
+                stand.setRightLegPose(new EulerAngle(-swing, 0, 0));
+                stand.setLeftLegPose(new EulerAngle(swing, 0, 0));
+                if (!blocked) {
+                    next.setDirection(dir);
+                    stand.teleport(next);
+                }
             }
         }.runTaskTimer(pl, 2L, 2L);
     }
+
+    // ================================================================ Kosa: inny wymiar
+
+    private boolean insideDim(Dim d, Location l) {
+        return Math.abs(l.getX() - d.cx) <= 5.6 && Math.abs(l.getZ() - d.cz) <= 5.6;
+    }
+
+    void dimension(final Player attacker, final Player victim) {
+        if (dims.containsKey(attacker.getUniqueId()) || dims.containsKey(victim.getUniqueId())) return;
+        final int seconds = Math.max(1, (int) Math.round(pl.valOf(Ev.KOSA)));
+        final double half = pl.getConfig().getInt("kosa.size", 11) / 2.0 - 0.1;
+        final Dim d = new Dim();
+        d.a = attacker;
+        d.b = victim;
+        Location c = attacker.getLocation();
+        d.cx = c.getBlockX() + 0.5;
+        d.cz = c.getBlockZ() + 0.5;
+        d.cy = c.getY();
+        d.bar = Bukkit.createBossBar(pl.color("&5&lInny wymiar &8| &7Powrót za &f" + seconds + "s&7!"),
+                BarColor.PURPLE, BarStyle.SEGMENTED_12);
+        d.bar.addPlayer(attacker);
+        d.bar.addPlayer(victim);
+        dims.put(attacker.getUniqueId(), d);
+        dims.put(victim.getUniqueId(), d);
+
+        // inni gracze znikaja (dla pary i dla nich)
+        for (Player o : Bukkit.getOnlinePlayers()) {
+            if (o == attacker || o == victim) continue;
+            o.hidePlayer(pl, attacker);
+            o.hidePlayer(pl, victim);
+            attacker.hidePlayer(pl, o);
+            victim.hidePlayer(pl, o);
+        }
+        pl.eff(attacker, PotionEffectType.SPEED, seconds * 20, 0);
+        pl.eff(attacker, PotionEffectType.REGENERATION, seconds * 20, 0);
+        pl.eff(attacker, PotionEffectType.HASTE, seconds * 20, 0);
+        attacker.getWorld().playSound(attacker.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 1f, 0.6f);
+
+        d.task = new BukkitRunnable() {
+            int t = 0;
+
+            @Override
+            public void run() {
+                t += 2;
+                if (d.ended || !attacker.isOnline() || !victim.isOnline() || t >= seconds * 20) {
+                    endDimension(d);
+                    cancel();
+                    return;
+                }
+                for (Player pp : new Player[]{attacker, victim}) {
+                    Location l = pp.getLocation();
+                    double nx = Math.max(d.cx - half, Math.min(d.cx + half, l.getX()));
+                    double nz = Math.max(d.cz - half, Math.min(d.cz + half, l.getZ()));
+                    if (nx != l.getX() || nz != l.getZ()) {
+                        pp.teleport(new Location(l.getWorld(), nx, l.getY(), nz, l.getYaw(), l.getPitch()));
+                        pp.sendActionBar(Component.text("Nie możesz uciec z innego wymiaru!", NamedTextColor.RED));
+                    }
+                }
+                if (t % 10 == 0) {
+                    int left = (int) Math.ceil(seconds - t / 20.0);
+                    d.bar.setTitle(pl.color("&5&lInny wymiar &8| &7Powrót za &f" + left + "s&7!"));
+                    d.bar.setProgress(Math.max(0.0, Math.min(1.0, 1.0 - t / (seconds * 20.0))));
+                }
+                if (t % 6 == 0) {
+                    borderParticles(attacker, d, half);
+                    borderParticles(victim, d, half);
+                }
+            }
+        };
+        d.task.runTaskTimer(pl, 2L, 2L);
+    }
+
+    private void borderParticles(Player p, Dim d, double half) {
+        for (double h = 0; h <= 3; h += 1.0) {
+            for (double o = -half; o <= half; o += 1.5) {
+                spawnEdge(p, d.cx + o, d.cy + h, d.cz - half);
+                spawnEdge(p, d.cx + o, d.cy + h, d.cz + half);
+                spawnEdge(p, d.cx - half, d.cy + h, d.cz + o);
+                spawnEdge(p, d.cx + half, d.cy + h, d.cz + o);
+            }
+        }
+    }
+
+    private void spawnEdge(Player p, double x, double y, double z) {
+        if (Math.abs(x - p.getLocation().getX()) > 8 || Math.abs(z - p.getLocation().getZ()) > 8) return;
+        p.spawnParticle(Particle.PORTAL, x, y, z, 1, 0, 0, 0, 0);
+    }
+
+    private void endDimension(Dim d) {
+        if (d.ended) return;
+        d.ended = true;
+        dims.remove(d.a.getUniqueId());
+        dims.remove(d.b.getUniqueId());
+        if (d.task != null) d.task.cancel();
+        d.bar.removeAll();
+        for (Player o : Bukkit.getOnlinePlayers()) {
+            if (o == d.a || o == d.b) continue;
+            o.showPlayer(pl, d.a);
+            o.showPlayer(pl, d.b);
+            d.a.showPlayer(pl, o);
+            d.b.showPlayer(pl, o);
+        }
+        if (d.a.isOnline()) pl.title(d.a, "", "&5Inny wymiar &7dobiegł końca!");
+        if (d.b.isOnline()) pl.title(d.b, "", "&5Inny wymiar &7dobiegł końca!");
+    }
+
+    @EventHandler
+    public void onDimDeath(PlayerDeathEvent e) {
+        Dim d = dims.get(e.getEntity().getUniqueId());
+        if (d != null) endDimension(d);
+    }
+
+    // ================================================================ Piekielny miecz
+
+    /** Piekielny ogien: obrazenia co sekunde, ktore ignoruja odpornosc na ogien. */
+    void hellFire(Player att, final LivingEntity target) {
+        final UUID id = target.getUniqueId();
+        BukkitRunnable old = fireTasks.remove(id);
+        if (old != null) old.cancel();
+        final int total = 160;
+        final double dps = pl.valOf(Ev.PIEKIELNY_MIECZ);
+        target.setFireTicks(total);
+        BukkitRunnable r = new BukkitRunnable() {
+            int t = 0;
+
+            @Override
+            public void run() {
+                t += 20;
+                if (!target.isValid() || t > total) {
+                    fireTasks.remove(id, this);
+                    cancel();
+                    return;
+                }
+                target.damage(dps);
+                target.setFireTicks(Math.max(20, total - t));
+                target.getWorld().spawnParticle(Particle.FLAME, target.getLocation().add(0, 1, 0), 8, 0.3, 0.5, 0.3, 0.02);
+            }
+        };
+        fireTasks.put(id, r);
+        r.runTaskTimer(pl, 20L, 20L);
+    }
+
+    // ================================================================ Totem ulaskawienia: efekty po wskrzeszeniu
+
+    @EventHandler
+    public void onResurrect(EntityResurrectEvent e) {
+        if (!(e.getEntity() instanceof Player p)) return;
+        if (e.isCancelled()) return;
+        if (pl.idOf(p.getInventory().getItemInMainHand()) != Ev.TOTEM
+                && pl.idOf(p.getInventory().getItemInOffHand()) != Ev.TOTEM) return;
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            p.removePotionEffect(PotionEffectType.REGENERATION);
+            p.removePotionEffect(PotionEffectType.ABSORPTION);
+            p.removePotionEffect(PotionEffectType.FIRE_RESISTANCE);
+            pl.eff(p, PotionEffectType.REGENERATION, 100, 2);
+            pl.eff(p, PotionEffectType.ABSORPTION, 100, 1);
+            pl.eff(p, PotionEffectType.FIRE_RESISTANCE, 800, 0);
+        }, 1L);
+    }
+
 
     /** Klon znika po uderzeniu (bez dropu przedmiotow). */
     @EventHandler
@@ -1103,6 +1384,8 @@ public class Mechanics implements Listener {
     public void onQuit(PlayerQuitEvent e) {
         Player p = e.getPlayer();
         UUID id = p.getUniqueId();
+        Dim dq = dims.get(id);
+        if (dq != null) endDimension(dq);
         restoreWidmo(p);
         endCarrot(p);
         if (lizakScaled.remove(id)) {

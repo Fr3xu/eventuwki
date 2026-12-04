@@ -36,4 +36,13 @@ bombarda:
   fire-chance: 0.0            # szansa na ogien w kraterze (0 = brak)
 
 iluzjonista:
-  clones: 3                   # ile klonow tworzy rozdzka
+  waves: 3                    # LPM: ile fal Szczek Evokera
+  distance-between-waves: 2.0
+  delay-between-waves: 5      # ticki
+  fangs-damage: 8.0           # stale obrazenia (HP) - ignoruja zbroje
+  invisibility-seconds: 4     # PPM: czas zniknięcia
+  clone-run-seconds: 4        # PPM: jak dlugo biegnie klon
+  clone-speed: 0.3            # blokow na tick
+
+kosa:
+  size: 11                    # bok granicy "innego wymiaru" w blokach
